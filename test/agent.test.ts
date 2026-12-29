@@ -25,7 +25,8 @@ beforeAll(async () => {
 
 async function capture(): Promise<any> {
 	const form = new FormData();
-	form.set("photo", new File([new Uint8Array([0xff, 0xd8, 0xff])], "a.jpg", { type: "image/jpeg" }));
+	// Some phones send no type. The server reads the first bytes instead.
+	form.set("photo", new File([new Uint8Array([0xff, 0xd8, 0xff])], "a.jpg", { type: "" }));
 	form.set("map_x", "0.25");
 	const res = await call("/api/capture", { method: "POST", body: form });
 	expect(res.status).toBe(201);
@@ -79,6 +80,26 @@ it("serves photos by signed URL only", async () => {
 	const url = new URL(listed.image_url);
 	expect((await call(url.pathname + url.search)).status).toBe(200);
 	expect((await call(url.pathname + url.search.replace(/sig=../, "sig=00"))).status).toBe(403);
+});
+
+it("refuses cross-site writes, unsafe uploads and CSV formulas", async () => {
+	const cross = await call("/api/zones", { method: "POST", body: JSON.stringify({ name: "X" }), headers: { Origin: "https://evil.example", "Content-Type": "text/plain" } });
+	expect(cross.status).toBe(403);
+	const same = await call("/api/zones", { method: "POST", body: JSON.stringify({ name: "Porch" }), headers: { Origin: "https://app.test" } });
+	expect(same.status).toBe(200);
+
+	const form = new FormData();
+	form.set("photo", new File(["<script>alert(1)</script>"], "a.jpg", { type: "image/jpeg" }));
+	expect((await call("/api/capture", { method: "POST", body: form })).status).toBe(415);
+	expect((await call("/api/sketch", { method: "PUT", body: "<svg/>", headers: { "Content-Type": "image/svg+xml" } })).status).toBe(415);
+
+	const photo = await capture();
+	const media = await call(`/media/${photo.id}/preview`);
+	expect(media.headers.get("X-Content-Type-Options")).toBe("nosniff");
+	await call(`/api/agent/photos/${photo.id}/entries`, asAgent({ method: "POST", body: JSON.stringify({ entries: [{ scientific_name: "Mysteria obscura", common_name: "=HYPERLINK(\"http://x\")" }] }) }));
+	const csv = await (await call("/api/export.csv")).text();
+	expect(csv).toContain(`"'=HYPERLINK(""http://x"")"`);
+	expect(csv).not.toMatch(/(^|,)=/m);
 });
 
 it("speaks MCP", async () => {

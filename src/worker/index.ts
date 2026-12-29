@@ -16,13 +16,40 @@ app.onError((err, c) => {
 	return c.json({ error: String(err.message ?? err) }, 500);
 });
 
+// Uploads are stored and served only as these raster types. Anything else
+// could be HTML or SVG that runs script on this origin.
+const IMAGE_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif" };
+
+// The type comes from the file's first bytes. Phones do not always report a
+// type (or report "image/jpg"), and a declared type can be false.
+function sniffImageType(head: Uint8Array): string | null {
+	const text = String.fromCharCode(...head.subarray(0, 12));
+	if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return "image/jpeg";
+	if (text.startsWith("\x89PNG")) return "image/png";
+	if (text.startsWith("RIFF") && text.slice(8, 12) === "WEBP") return "image/webp";
+	if (text.slice(4, 8) === "ftyp" && /^(hei[cxms]|hevc|mif1|msf1)/.test(text.slice(8, 12))) return "image/heic";
+	return null;
+}
+
+const fileType = async (file: Blob) => sniffImageType(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+
+function mediaResponse(object: R2ObjectBody, cache: string): Response {
+	const stored = object.httpMetadata?.contentType ?? "";
+	return new Response(object.body, {
+		headers: {
+			"Content-Type": stored in IMAGE_TYPES ? stored : "application/octet-stream",
+			"Cache-Control": cache,
+			"X-Content-Type-Options": "nosniff",
+			"Content-Security-Policy": "sandbox; default-src 'none'",
+		},
+	});
+}
+
 async function serveMedia(env: Env, photoId: number, variant: string): Promise<Response> {
 	const row = await env.DB.prepare("SELECT r2_key, preview_key FROM photos WHERE id = ?").bind(photoId).first<{ r2_key: string; preview_key: string }>();
 	const object = row && (await env.MEDIA.get(variant === "original" ? row.r2_key : row.preview_key));
 	if (!object) return new Response("Not found", { status: 404 });
-	return new Response(object.body, {
-		headers: { "Content-Type": object.httpMetadata?.contentType ?? "image/jpeg", "Cache-Control": "private, max-age=86400" },
-	});
+	return mediaResponse(object, "private, max-age=86400");
 }
 
 // --- Agent API: bearer token. Access is bypassed for these paths. -----------
@@ -74,13 +101,21 @@ app.all("/mcp", (c) => c.json({ error: "POST only" }, 405));
 
 app.use("*", async (c, next) => {
 	if (!(await verifyAccess(c.req.raw, c.env))) return c.json({ error: "not signed in" }, 401);
+	// The Access login is a cookie, so another site could try to send writes
+	// with it. Browsers label such requests; refuse any that are not same-origin.
+	if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+		const origin = c.req.header("Origin");
+		const site = c.req.header("Sec-Fetch-Site");
+		const foreign = (origin !== undefined && origin !== new URL(c.req.url).origin) || (site !== undefined && site !== "same-origin" && site !== "none");
+		if (foreign) return c.json({ error: "cross-site request refused" }, 403);
+	}
 	await next();
 });
 
 app.get("/media/sketch", async (c) => {
 	const object = await c.env.MEDIA.get("sketch");
 	if (!object) return c.notFound();
-	return new Response(object.body, { headers: { "Content-Type": object.httpMetadata?.contentType ?? "image/jpeg", "Cache-Control": "private, no-cache" } });
+	return mediaResponse(object, "private, no-cache");
 });
 app.get("/media/:id/:variant", (c) => serveMedia(c.env, Number(c.req.param("id")), c.req.param("variant")));
 
@@ -105,7 +140,10 @@ app.put("/api/settings", async (c) => {
 });
 
 app.put("/api/sketch", async (c) => {
-	await c.env.MEDIA.put("sketch", c.req.raw.body, { httpMetadata: { contentType: c.req.header("Content-Type") ?? "image/jpeg" } });
+	const body = await c.req.arrayBuffer();
+	const type = sniffImageType(new Uint8Array(body, 0, Math.min(12, body.byteLength)));
+	if (!type) return c.json({ error: "Use a JPEG, PNG, WebP or HEIC image." }, 415);
+	await c.env.MEDIA.put("sketch", body, { httpMetadata: { contentType: type } });
 	return c.json({ ok: true });
 });
 
@@ -136,12 +174,14 @@ app.post("/api/capture", async (c) => {
 	if (!(photo instanceof File) || !(preview instanceof File)) return c.json({ error: "photo is required" }, 400);
 	const num = (key: string) => (form.get(key) ? Number(form.get(key)) : null);
 	const id = crypto.randomUUID();
-	const ext = photo.type === "image/png" ? "png" : photo.type === "image/heic" ? "heic" : "jpg";
+	const type = await fileType(photo);
+	if (!type || (await fileType(preview)) !== "image/jpeg") return c.json({ error: "Use a JPEG, PNG, WebP or HEIC image." }, 415);
+	const ext = IMAGE_TYPES[type];
 	const r2Key = `photos/${id}.${ext}`;
 	const previewKey = `previews/${id}.jpg`;
 	// The original bytes go to R2 untouched, so EXIF stays intact.
 	await Promise.all([
-		c.env.MEDIA.put(r2Key, photo.stream(), { httpMetadata: { contentType: photo.type || "image/jpeg" } }),
+		c.env.MEDIA.put(r2Key, photo.stream(), { httpMetadata: { contentType: type } }),
 		c.env.MEDIA.put(previewKey, preview.stream(), { httpMetadata: { contentType: "image/jpeg" } }),
 	]);
 	const row = await c.env.DB.prepare(
@@ -192,10 +232,15 @@ app.delete("/api/entries/:id", async (c) => {
 app.post("/api/entries/:id/deeper", async (c) => c.json(await goDeeper(c.env, Number(c.req.param("id")))));
 
 app.get("/api/export.csv", async (c) => {
-	const csv = await exportCsv(c.env.DB, c.req.query("mark_synced") === "1");
+	const csv = await exportCsv(c.env.DB);
 	return new Response(csv, {
 		headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="pocketnaturalist-${new Date().toISOString().slice(0, 10)}.csv"` },
 	});
+});
+
+app.post("/api/export/mark-synced", async (c) => {
+	await c.env.DB.prepare("UPDATE observations SET sheet_sync_status = 'synced'").run();
+	return c.json({ ok: true });
 });
 
 app.all("/api/*", (c) => c.json({ error: "not found" }, 404));

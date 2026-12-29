@@ -342,15 +342,17 @@ const CSV_COLUMNS = [
 	["Photo ID", "photo_id"],
 ] as const;
 
-export async function exportCsv(db: D1Database, markSynced: boolean): Promise<string> {
+export async function exportCsv(db: D1Database): Promise<string> {
 	const entries = (await listEntries(db, { limit: 1000 })).reverse() as Record<string, unknown>[];
 	const cell = (v: unknown) => {
-		const s = v == null ? "" : String(v);
-		return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+		let s = v == null ? "" : String(v);
+		// Names and notes can come from an agent or a model. A leading = + - @
+		// would run as a formula in a spreadsheet, so make it plain text.
+		if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+		return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 	};
 	const lines = [CSV_COLUMNS.map(([title]) => title).join(",")];
 	for (const e of entries) lines.push(CSV_COLUMNS.map(([, key]) => cell(e[key])).join(","));
-	if (markSynced) await db.prepare("UPDATE observations SET sheet_sync_status = 'synced'").run();
 	return lines.join("\n") + "\n";
 }
 

@@ -73,7 +73,7 @@ async function removeZone(id: number, name: string) {
 
 		<p class="label">Google Sheet</p>
 		<a class="file" href="/api/export.csv">Download CSV</a>
-		<a class="file" href="/api/export.csv?mark_synced=1">Download CSV and mark all as synced</a>
+		<a class="file" @click="send('POST', '/api/export/mark-synced').then(() => toast('All entries marked as synced'))">Mark all as synced</a>
 
 		<p class="label">For other agents</p>
 		<p class="muted">Agents use a bearer token. The token is the AGENT_TOKEN secret of the Worker.</p>
