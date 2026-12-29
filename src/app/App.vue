@@ -49,7 +49,7 @@ onMounted(() => {
 		<Capture v-show="state.tab === 'capture'" />
 	</main>
 
-	<p v-if="state.qa" class="qa">QA · sample data</p>
+	<p v-if="state.qa" class="qa">QA sample data</p>
 	<div v-for="kind in (['info', 'error'] as const)" :key="kind" class="toasts" :role="kind === 'error' ? 'alert' : 'status'">
 		<p v-if="state.toast?.kind === kind" class="toast" :class="kind">
 			<span>{{ state.toast.message }}</span>

@@ -245,7 +245,7 @@ function review() {
 	<section class="capture">
 		<div class="cap-top">
 			<p class="cap-line">
-				{{ state.area.name }} · {{ state.totals.species }} species<template v-if="state.totals.needs_review">, <button class="link" @click="review">{{ state.totals.needs_review }} {{ state.totals.needs_review === 1 ? "needs" : "need" }} review</button></template>
+				{{ state.area.name }}, {{ state.totals.species }} species<template v-if="state.totals.needs_review">, <button class="link" @click="review">{{ state.totals.needs_review }} {{ state.totals.needs_review === 1 ? "needs" : "need" }} review</button></template>
 			</p>
 
 			<p class="label">Where are you?</p>
@@ -261,7 +261,7 @@ function review() {
 			</form>
 
 			<button class="snap" @click="input?.click()">
-				<span class="ring"><span /></span>
+				<span class="ring" />
 				{{ zone ? `Photograph in ${zone.name}` : "Photograph" }}
 			</button>
 			<input ref="input" type="file" accept="image/*" capture="environment" hidden @change="onFiles" />

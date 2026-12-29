@@ -13,10 +13,9 @@ const speciesMeta = (s: any) => [s.family, s.zones?.replaceAll(",", ", ")].filte
 
 <template>
 	<section>
-		<header class="masthead">
-			<p class="eyebrow">{{ state.area.name }}</p>
-			<h1>{{ state.totals.species }} <span>species</span></h1>
-			<p class="sub">{{ plural(state.totals.entries, "entry", "entries") }}, {{ plural(state.totals.individuals, "individual") }}</p>
+		<header class="overview-head">
+			<h1>{{ state.area.name }}</h1>
+			<p>{{ plural(state.totals.species, "species", "species") }}, {{ plural(state.totals.entries, "entry", "entries") }}, {{ plural(state.totals.individuals, "individual") }}</p>
 		</header>
 
 		<button v-if="state.totals.needs_review" class="notice" @click="openEntries({ review: true })">
