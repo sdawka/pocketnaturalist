@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import Sheet from "../Sheet.vue";
 import { SKETCH } from "../state.ts";
 
 const props = defineProps<{ x: number | null; y: number | null }>();
@@ -14,7 +15,7 @@ function tap(event: MouseEvent) {
 </script>
 
 <template>
-	<div class="pinpad">
+	<Sheet label="Pin on map" @close="emit('close')">
 		<p>Tap where this lives</p>
 		<div class="sketch" @click="tap">
 			<img :src="SKETCH" alt="Yard sketch" />
@@ -24,5 +25,5 @@ function tap(event: MouseEvent) {
 			<button @click="emit('close')">Cancel</button>
 			<button class="primary" :disabled="!point" @click="emit('pick', point!)">Save pin</button>
 		</div>
-	</div>
+	</Sheet>
 </template>

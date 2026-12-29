@@ -286,6 +286,11 @@ app.get("/api/entries", (c) => {
 	);
 	return c.json(rows.map(shapeEntry).reverse());
 });
+app.get("/api/entries/:id", (c) => {
+	settle();
+	const entry = state.entries.find((e) => e.id === Number(c.req.param("id")));
+	return entry ? c.json(shapeEntry(entry)) : c.json({ error: `entry ${c.req.param("id")} not found` }, 404);
+});
 app.patch("/api/entries/:id", async (c) => {
 	const entry = entryById(c.req.param("id"));
 	const body = await c.req.json<Row>();

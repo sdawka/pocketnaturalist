@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { get } from "../api.ts";
-import { state, type Entry } from "../state.ts";
+import { openEntry, state, type Entry } from "../state.ts";
 
 const q = ref("");
 const entries = ref<Entry[]>([]);
@@ -43,7 +43,7 @@ watch(q, () => {
 		</div>
 
 		<p v-if="!loading && !entries.length" class="empty">Nothing here yet. Photograph a plant to start the catalog.</p>
-		<button v-for="e in entries" :key="e.id" class="row" @click="state.openEntry = e">
+		<button v-for="e in entries" :key="e.id" class="row" @click="openEntry(e)">
 			<img v-if="e.photo_id" :src="`/media/${e.photo_id}/preview`" loading="lazy" alt="" />
 			<span class="names">
 				<b>{{ e.common_name ?? "Unknown" }}</b>

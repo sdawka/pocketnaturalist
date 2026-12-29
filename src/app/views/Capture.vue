@@ -2,7 +2,7 @@
 import { onMounted, onUnmounted, reactive, ref } from "vue";
 import { get, send } from "../api.ts";
 import { queued, submit } from "../outbox.ts";
-import { pickZone, refresh, state, toast, type Photo } from "../state.ts";
+import { openEntry, pickZone, refresh, state, toast, type Photo } from "../state.ts";
 
 const input = ref<HTMLInputElement>();
 const session = reactive<Photo[]>([]);
@@ -84,7 +84,9 @@ async function addZone() {
 
 // Entries opened from here are refreshed in the session list after an edit.
 function open(photo: Photo, entryId: number) {
-	state.openEntry = photo.entries.find((e) => e.id === entryId) ?? null;
+	const entry = photo.entries.find((e) => e.id === entryId);
+	if (!entry) return;
+	openEntry(entry);
 	const stop = setInterval(() => {
 		if (state.openEntry) return;
 		clearInterval(stop);

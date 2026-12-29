@@ -22,6 +22,11 @@ it("serves sample data and a working capture flow without bindings", async () =>
 	const confirmed: any = await (await call("/api/entries/1", { method: "PATCH", body: JSON.stringify({ review_status: "confirmed" }) })).json();
 	expect(confirmed.review_status).toBe("confirmed");
 
+	const one: any = await (await call("/api/entries/1")).json();
+	const listed: any[] = await (await call("/api/entries")).json();
+	expect(one).toEqual(listed.find((e) => e.id === 1));
+	expect((await call("/api/entries/9999")).status).toBe(404);
+
 	// Ids are not reused after a delete, and bad values are coerced.
 	await call("/api/photos/3", { method: "DELETE" });
 	const next: any = await (await call("/api/capture", { method: "POST" })).json();

@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { state } from "../state.ts";
+import { go, state } from "../state.ts";
 
 function openZone(id: number) {
 	state.catalogFilter = { zone_id: id, kingdom: "", review: false };
-	state.tab = "catalog";
+	go("catalog");
 }
 function openReview() {
 	state.catalogFilter = { zone_id: null, kingdom: "", review: true };
-	state.tab = "catalog";
+	go("catalog");
 }
 const widest = () => Math.max(1, ...state.zones.map((z) => Number(z.species)));
 </script>

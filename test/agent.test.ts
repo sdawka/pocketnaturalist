@@ -69,6 +69,11 @@ it("lets an agent identify a captured photo and write analysis back", async () =
 	expect(summary.totals).toMatchObject({ entries: 3, species: 2 });
 	expect(summary.species.find((s: any) => s.gbif_key === 1234).repeat_count).toBe(2);
 
+	const one: any = await (await call(`/api/entries/${added[0].id}`)).json();
+	const listed: any[] = await (await call("/api/entries")).json();
+	expect(one).toEqual(listed.find((e) => e.id === added[0].id));
+	expect((await call("/api/entries/9999")).status).toBe(404);
+
 	const csv = await (await call("/api/export.csv")).text();
 	expect(csv.split("\n")[1]).toContain("BIO-001");
 });
