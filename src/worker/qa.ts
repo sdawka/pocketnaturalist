@@ -44,11 +44,18 @@ interface State {
 	photos: Row[];
 	entries: Row[];
 	nextId: number;
+	nextPhotoId: number;
 }
+
+// Everything a caller sends is coerced to a small, known shape before it is
+// stored: this Worker is public and its state is persisted.
+const text = (v: unknown, max = 500) => (typeof v === "string" ? v.slice(0, max) : null);
+const unit = (v: unknown) => (typeof v === "number" && v >= 0 && v <= 1 ? v : null);
+const oneOf = <T extends string>(v: unknown, allowed: T[], fallback: T) => (allowed.includes(v as T) ? (v as T) : fallback);
 
 function seed(): State {
 	const zones = ["Balcony", "Front Fence", "Walkway", "Window Steps", "Lawn"].map((name, i) => ({ id: i + 1, name }));
-	const s: State = { area: "Sample Home & Yard", hasKey: true, model: "qa/mock-vision", zones, photos: [], entries: [], nextId: 1 };
+	const s: State = { area: "Sample Home & Yard", hasKey: true, model: "qa/mock-vision", zones, photos: [], entries: [], nextId: 1, nextPhotoId: 1 };
 	// [zone, pin, status, entries: [taxon index, confidence, review, extra]]
 	const plan: [number, [number, number] | null, string, [number, string, string, Row?][]][] = [
 		[1, [0.18, 0.22], "tagged", [[1, "Medium", "needs_review", { candidates: [{ scientific_name: "Dieffenbachia seguine", common_name: "Dumb cane" }] }], [2, "Medium", "needs_review"]]],
@@ -73,7 +80,7 @@ function seed(): State {
 }
 
 function addPhoto(s: State, zoneId: number | null, status: string, takenAt: string): Row {
-	const photo: Row = { id: s.photos.length + 1, area_id: 1, zone_id: zoneId, lat: 26.14, lon: 91.79, accuracy_m: 6, map_x: null, map_y: null, tag_status: status, tag_error: null, taken_at: takenAt, created_at: takenAt };
+	const photo: Row = { id: s.nextPhotoId++, area_id: 1, zone_id: zoneId, lat: 26.14, lon: 91.79, accuracy_m: 6, map_x: null, map_y: null, tag_status: status, tag_error: null, taken_at: takenAt, created_at: takenAt };
 	s.photos.push(photo);
 	return photo;
 }
@@ -92,6 +99,7 @@ function addEntry(s: State, photo: Row, taxon: Row, extra: Row = {}): Row {
 let state = seed();
 let dirty = false;
 
+const knownZone = (id: unknown) => state.zones.find((z) => z.id === id)?.id ?? null;
 const zoneName = (id: number | null) => state.zones.find((z) => z.id === id)?.name ?? null;
 
 function shapeEntry(e: Row): Row {
@@ -245,8 +253,11 @@ app.get("/api/photos/:id", (c) => {
 app.patch("/api/photos/:id", async (c) => {
 	const photo = photoById(c.req.param("id"));
 	const body = await c.req.json<Row>();
-	if (body.map_x !== undefined) [photo.map_x, photo.map_y] = [body.map_x, body.map_y ?? null];
-	if (body.zone_id !== undefined) photo.zone_id = body.zone_id;
+	if (body.map_x !== undefined) {
+		const [x, y] = [unit(body.map_x), unit(body.map_y)];
+		[photo.map_x, photo.map_y] = x === null || y === null ? [null, null] : [x, y];
+	}
+	if (body.zone_id !== undefined) photo.zone_id = knownZone(body.zone_id);
 	return c.json(shapePhoto(photo));
 });
 app.delete("/api/photos/:id", (c) => {
@@ -278,10 +289,14 @@ app.get("/api/entries", (c) => {
 app.patch("/api/entries/:id", async (c) => {
 	const entry = entryById(c.req.param("id"));
 	const body = await c.req.json<Row>();
-	for (const key of ["common_name", "scientific_name", "zone_id", "kind", "quantity", "notes", "review_status"]) {
-		if (body[key] !== undefined) entry[key] = typeof body[key] === "string" ? body[key].slice(0, 500) : body[key];
-	}
-	if (body.scientific_name !== undefined) Object.assign(entry, { id_source: "manual", gbif_key: null, family: null });
+	if (body.common_name !== undefined) entry.common_name = text(body.common_name, 120);
+	if (body.notes !== undefined) entry.notes = text(body.notes);
+	if (body.zone_id !== undefined) entry.zone_id = knownZone(body.zone_id);
+	if (body.kind !== undefined) entry.kind = oneOf(body.kind, ["specimen", "sighting"], entry.kind);
+	if (body.review_status !== undefined) entry.review_status = oneOf(body.review_status, ["needs_review", "confirmed"], entry.review_status);
+	if (body.quantity !== undefined) entry.quantity = Math.min(9999, Math.max(1, Math.trunc(Number(body.quantity)) || 1));
+	const name = text(body.scientific_name, 120)?.trim();
+	if (name) Object.assign(entry, { scientific_name: name, id_source: "manual", gbif_key: null, family: null });
 	entry.updated_at = new Date().toISOString();
 	return c.json(shapeEntry(entry));
 });
@@ -296,7 +311,11 @@ app.post("/api/entries/:id/deeper", (c) => {
 });
 
 app.get("/api/export.csv", () => {
-	const lines = ["Entry ID,Common Name,Scientific Name,Zone,Confidence", ...state.entries.map((e) => [entryCode(e.id), e.common_name, e.scientific_name, zoneName(e.zone_id), e.confidence].join(","))];
+	const cell = (v: unknown) => {
+		const s = String(v ?? "");
+		return `"${(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s).replaceAll('"', '""')}"`;
+	};
+	const lines = ["Entry ID,Common Name,Scientific Name,Zone,Confidence", ...state.entries.map((e) => [entryCode(e.id), e.common_name, e.scientific_name, zoneName(e.zone_id), e.confidence].map(cell).join(","))];
 	return new Response(lines.join("\n") + "\n", { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="pnat-qa.csv"' } });
 });
 app.post("/api/export/mark-synced", (c) => c.json({ ok: true }));
@@ -306,12 +325,19 @@ app.all("/api/*", (c) => c.json({ error: "not available in QA" }, 404));
 export class QaState extends DurableObject {
 	constructor(ctx: DurableObjectState, env: unknown) {
 		super(ctx, env as never);
-		state = ctx.storage.kv.get<State>("state") ?? seed();
+		const saved = ctx.storage.kv.get<State>("state");
+		// A state saved by an older build can lack newer fields: start again.
+		state = saved?.nextPhotoId ? saved : seed();
 	}
 
 	async fetch(request: Request): Promise<Response> {
 		const response = await app.fetch(request);
-		if (request.method !== "GET" || dirty) this.ctx.storage.kv.put("state", state);
+		try {
+			if (request.method !== "GET" || dirty) this.ctx.storage.kv.put("state", state);
+		} catch {
+			// A failed save must not fail the request. Go back to the sample data.
+			state = seed();
+		}
 		dirty = false;
 		return response;
 	}

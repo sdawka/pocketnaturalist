@@ -21,6 +21,15 @@ it("serves sample data and a working capture flow without bindings", async () =>
 
 	const confirmed: any = await (await call("/api/entries/1", { method: "PATCH", body: JSON.stringify({ review_status: "confirmed" }) })).json();
 	expect(confirmed.review_status).toBe("confirmed");
+
+	// Ids are not reused after a delete, and bad values are coerced.
+	await call("/api/photos/3", { method: "DELETE" });
+	const next: any = await (await call("/api/capture", { method: "POST" })).json();
+	expect(next.id).toBe(photo.id + 1);
+	const bad: any = await (await call("/api/entries/2", { method: "PATCH", body: JSON.stringify({ quantity: "x", notes: { big: [1] }, zone_id: 999, common_name: "=1+1,a" }) })).json();
+	expect(bad).toMatchObject({ quantity: 1, notes: null, zone_id: null });
+	expect(await (await call("/api/export.csv")).text()).toContain(`"'=1+1,a"`);
+
 	await call("/api/qa/reset", { method: "POST" });
 	expect(((await (await call("/api/bootstrap")).json()) as any).totals.entries).toBe(10);
 });
