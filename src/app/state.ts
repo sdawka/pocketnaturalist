@@ -14,6 +14,7 @@ export type Tab = "home" | "catalog" | "capture" | "map" | "settings";
 
 export const state = reactive({
 	ready: false,
+	qa: false,
 	error: "",
 	tab: "capture" as Tab,
 	area: { name: "Home & Yard" },

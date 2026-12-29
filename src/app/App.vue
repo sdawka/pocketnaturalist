@@ -39,6 +39,7 @@ onMounted(() => {
 		<Capture v-show="state.tab === 'capture'" />
 	</main>
 
+	<p v-if="state.qa" class="qa">QA · sample data</p>
 	<p v-if="state.error" class="toast" @click="state.error = ''">{{ state.error }}</p>
 
 	<nav class="tabs">
