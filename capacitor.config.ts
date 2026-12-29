@@ -7,7 +7,7 @@ const config: CapacitorConfig = {
 	appName: "Pocket Naturalist",
 	webDir: "native-shell",
 	server: {
-		url: "https://pocketnaturalist.dawka.workers.dev",
+		url: "https://pnat.dawka.workers.dev",
 		allowNavigation: ["*.cloudflareaccess.com"],
 	},
 	backgroundColor: "#1f3d2b",

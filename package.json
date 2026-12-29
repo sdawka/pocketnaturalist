@@ -5,6 +5,7 @@
 	"scripts": {
 		"dev": "cf dev",
 		"build": "cf build",
+		"deploy:qa": "cf deploy --mode qa",
 		"test": "vp test",
 		"typecheck": "cf workers types && tsc --noEmit",
 		"db:migrate:local": "cf d1 migrations apply e870ff2f-bb3d-4e36-a0e4-dbbb881e38e2 --local",

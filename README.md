@@ -46,7 +46,7 @@ cf d1 create --name pocketnaturalist
 cf r2 buckets create --name pocketnaturalist-media
 ```
 
-1. Put the new D1 id in `cloudflare.config.ts` and in the `db:migrate:local` script.
+1. Put the new D1 id and your Worker name in `cloudflare.config.ts` and in the `db:migrate:local` script.
 2. Create two Cloudflare Access applications:
    - `<worker>.<subdomain>.workers.dev` with an **allow** policy for your email.
    - `<host>/api/agent/*` and `<host>/mcp` with a **bypass** policy. The Worker checks the token on these paths.
@@ -59,6 +59,15 @@ cf deploy --secrets-file .secrets.json
 ```
 
 Then open the app, go to **Setup**, and paste an OpenRouter API key.
+
+## QA site
+
+`npm run deploy:qa` publishes a second Worker, `pnat-qa`, from the same code. It shows the same screens on built-in sample data (`src/worker/qa.ts`).
+
+- It has no login, no D1, no R2 and no OpenRouter calls, so agents can test the UI freely and at no cost.
+- A capture is "identified" after 2.5 seconds with a sample species. The uploaded image is dropped.
+- `POST /api/qa/reset` restores the sample data.
+- The agent API and MCP are not part of it.
 
 ## Agent API
 

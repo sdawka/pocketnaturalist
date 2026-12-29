@@ -1,5 +1,6 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, exports } from "cf/config";
 import * as entrypoint from "./src/worker/index.ts" with { type: "cf-worker" };
+import * as qaEntrypoint from "./src/worker/qa.ts" with { type: "cf-worker" };
 
 // Cloudflare Access sits in front of the whole hostname. The Worker also
 // verifies the Access JWT, so these two values must match the Access app.
@@ -7,19 +8,30 @@ const ACCESS_TEAM_DOMAIN = "sdawka.cloudflareaccess.com";
 const ACCESS_AUD = "bee96df60dc722a3cc8d186a1dc7321fae4f98fb21fe163d9154acb3c1a70bbc";
 
 export default defineConfig(({ mode }) => {
+	const assets = {
+		notFoundHandling: "single-page-application" as const,
+		runWorkerFirst: ["/api/*", "/media/*", "/mcp"],
+	};
+
+	// `cf deploy --mode qa` publishes pnat-qa: the same screens on sample data,
+	// with no bindings and no login. See src/worker/qa.ts.
+	if (mode === "qa") {
+		const qa = { worker: { name: "pnat-qa", compatibilityDate: "2026-12-17", entrypoint: qaEntrypoint, previewUrls: false, assets, exports: { QaState: exports.durableObject({ storage: "sqlite" }) } } };
+		// The generated `Env` type is inferred from this function's return type.
+		// `never` keeps the QA shape (no bindings) out of that inference.
+		return qa as never;
+	}
+
 	const local = mode === "development" || mode === "test";
 	return {
 		worker: {
-			name: "pocketnaturalist",
+			name: "pnat",
 			compatibilityDate: "2026-12-17",
 			entrypoint,
 			// Version preview URLs would not be covered by the Access app.
 			previewUrls: false,
 			observability: { enabled: true, logs: { enabled: true } },
-			assets: {
-				notFoundHandling: "single-page-application",
-				runWorkerFirst: ["/api/*", "/media/*", "/mcp"],
-			},
+			assets,
 			env: {
 				DB: bindings.d1({ name: "pocketnaturalist", id: "e870ff2f-bb3d-4e36-a0e4-dbbb881e38e2" }),
 				MEDIA: bindings.r2({ name: "pocketnaturalist-media" }),
