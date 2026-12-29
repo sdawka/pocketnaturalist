@@ -25,7 +25,8 @@ beforeAll(async () => {
 
 async function capture(): Promise<any> {
 	const form = new FormData();
-	form.set("photo", new File([new Uint8Array([0xff, 0xd8, 0xff])], "a.jpg", { type: "image/jpeg" }));
+	// Some phones send no type. The server reads the first bytes instead.
+	form.set("photo", new File([new Uint8Array([0xff, 0xd8, 0xff])], "a.jpg", { type: "" }));
 	form.set("map_x", "0.25");
 	const res = await call("/api/capture", { method: "POST", body: form });
 	expect(res.status).toBe(201);
@@ -88,7 +89,7 @@ it("refuses cross-site writes, unsafe uploads and CSV formulas", async () => {
 	expect(same.status).toBe(200);
 
 	const form = new FormData();
-	form.set("photo", new File(["<script>alert(1)</script>"], "a.html", { type: "text/html" }));
+	form.set("photo", new File(["<script>alert(1)</script>"], "a.jpg", { type: "image/jpeg" }));
 	expect((await call("/api/capture", { method: "POST", body: form })).status).toBe(415);
 	expect((await call("/api/sketch", { method: "PUT", body: "<svg/>", headers: { "Content-Type": "image/svg+xml" } })).status).toBe(415);
 

@@ -20,6 +20,19 @@ app.onError((err, c) => {
 // could be HTML or SVG that runs script on this origin.
 const IMAGE_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif" };
 
+// The type comes from the file's first bytes. Phones do not always report a
+// type (or report "image/jpg"), and a declared type can be false.
+function sniffImageType(head: Uint8Array): string | null {
+	const text = String.fromCharCode(...head.subarray(0, 12));
+	if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return "image/jpeg";
+	if (text.startsWith("\x89PNG")) return "image/png";
+	if (text.startsWith("RIFF") && text.slice(8, 12) === "WEBP") return "image/webp";
+	if (text.slice(4, 8) === "ftyp" && /^(hei[cxms]|hevc|mif1|msf1)/.test(text.slice(8, 12))) return "image/heic";
+	return null;
+}
+
+const fileType = async (file: Blob) => sniffImageType(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+
 function mediaResponse(object: R2ObjectBody, cache: string): Response {
 	const stored = object.httpMetadata?.contentType ?? "";
 	return new Response(object.body, {
@@ -127,9 +140,10 @@ app.put("/api/settings", async (c) => {
 });
 
 app.put("/api/sketch", async (c) => {
-	const type = (c.req.header("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
-	if (!(type in IMAGE_TYPES)) return c.json({ error: "Use a JPEG, PNG, WebP or HEIC image." }, 415);
-	await c.env.MEDIA.put("sketch", c.req.raw.body, { httpMetadata: { contentType: type } });
+	const body = await c.req.arrayBuffer();
+	const type = sniffImageType(new Uint8Array(body, 0, Math.min(12, body.byteLength)));
+	if (!type) return c.json({ error: "Use a JPEG, PNG, WebP or HEIC image." }, 415);
+	await c.env.MEDIA.put("sketch", body, { httpMetadata: { contentType: type } });
 	return c.json({ ok: true });
 });
 
@@ -160,8 +174,8 @@ app.post("/api/capture", async (c) => {
 	if (!(photo instanceof File) || !(preview instanceof File)) return c.json({ error: "photo is required" }, 400);
 	const num = (key: string) => (form.get(key) ? Number(form.get(key)) : null);
 	const id = crypto.randomUUID();
-	const type = photo.type.toLowerCase();
-	if (!(type in IMAGE_TYPES)) return c.json({ error: "Use a JPEG, PNG, WebP or HEIC image." }, 415);
+	const type = await fileType(photo);
+	if (!type || (await fileType(preview)) !== "image/jpeg") return c.json({ error: "Use a JPEG, PNG, WebP or HEIC image." }, 415);
 	const ext = IMAGE_TYPES[type];
 	const r2Key = `photos/${id}.${ext}`;
 	const previewKey = `previews/${id}.jpg`;
