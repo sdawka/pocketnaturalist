@@ -14,5 +14,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm rebuild workerd esbuild
+      - run: cp .dev.vars.example .dev.vars
       - run: npm run typecheck
       - run: npm test

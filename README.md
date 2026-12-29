@@ -28,6 +28,7 @@ Captures made with no connection are kept on the phone and upload later.
 
 ```sh
 npm install
+cp .dev.vars.example .dev.vars
 npm run db:migrate:local
 npm run dev
 npm test
