@@ -100,8 +100,8 @@ function askDelete() {
 
 async function remove() {
 	const name = title.value;
-	if (!(await run("delete", () => send("DELETE", url)))) return;
 	dropped = true;
+	if (!(await run("delete", () => send("DELETE", url)))) return void (dropped = false);
 	closeEntry();
 	toast(`Deleted ${name}`);
 	refresh();

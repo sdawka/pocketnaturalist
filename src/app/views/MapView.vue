@@ -10,7 +10,7 @@ const selected = ref<Photo | null>(null);
 
 async function load() {
 	try {
-		photos.value = await get<Photo[]>("/api/photos?limit=200");
+		photos.value = await get<Photo[]>("/api/photos?limit=1000");
 		if (selected.value) selected.value = photos.value.find((p) => p.id === selected.value!.id) ?? null;
 	} catch (err) {
 		if (!(err instanceof Offline)) toast((err as Error).message, "error");

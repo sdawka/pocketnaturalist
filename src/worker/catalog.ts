@@ -254,7 +254,8 @@ export async function listEntries(db: D1Database, f: EntryFilters = {}) {
 	else if (f.kingdom) (where.push("t.kingdom = ? COLLATE NOCASE"), values.push(f.kingdom));
 	if (f.review_status) (where.push("o.review_status = ?"), values.push(f.review_status));
 	if (f.photo_id) (where.push("o.photo_id = ?"), values.push(f.photo_id));
-	if (f.photo_ids) (where.push(`o.photo_id IN (${f.photo_ids.map(() => "?").join(",") || "NULL"})`), values.push(...f.photo_ids));
+	// One JSON parameter, not one per id: D1 allows 100 bound parameters a query.
+	if (f.photo_ids) (where.push("o.photo_id IN (SELECT value FROM json_each(?))"), values.push(JSON.stringify(f.photo_ids)));
 	const limit = Math.min(Math.max(Number(f.limit) || 200, 1), 1000);
 	const sql = `${ENTRY_SELECT} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY o.id DESC LIMIT ? OFFSET ?`;
 	const { results } = await db.prepare(sql).bind(...values, limit, Number(f.offset) || 0).all<Record<string, unknown>>();
@@ -275,7 +276,7 @@ export async function getPhoto(db: D1Database, id: number) {
 export async function listPhotos(db: D1Database, f: { status?: string; limit?: number } = {}) {
 	const where = f.status === "pending" ? "WHERE (p.tag_status IN ('untagged', 'error') OR (p.tag_status = 'queued' AND p.created_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 minutes')))" : f.status && f.status !== "all" ? "WHERE p.tag_status = ?" : "";
 	const values = where.includes("?") ? [f.status] : [];
-	const limit = Math.min(Math.max(Number(f.limit) || 50, 1), 200);
+	const limit = Math.min(Math.max(Number(f.limit) || 50, 1), 1000);
 	const { results } = await db
 		.prepare(`SELECT p.*, z.name AS zone FROM photos p LEFT JOIN zones z ON z.id = p.zone_id ${where} ORDER BY p.id DESC LIMIT ?`)
 		.bind(...values, limit)

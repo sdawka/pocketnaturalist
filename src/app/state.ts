@@ -95,6 +95,7 @@ const entryIdOf = (hash: string) => Number(/^#\/entry\/(\d+)$/.exec(hash)?.[1] ?
 
 export function go(tab: Tab) {
 	if (tab === state.tab && !state.openEntry) return;
+	moves++;
 	history.pushState({ tab }, "", `#/${HASH[tab]}`);
 	state.tab = tab;
 	state.openEntry = null;
@@ -117,17 +118,30 @@ export function openEntry(entry: Entry, queue: Entry[] = []) {
 	show(entry, queue.map((e) => e.id));
 }
 
+// Bumped by every navigation, so an entry that arrives late does not reopen
+// a sheet the person has left.
+let moves = 0;
+let closing = false;
+
 export async function openEntryById(id: number, queue: number[] = []) {
+	const mine = ++moves;
 	try {
-		show(await get<Entry>(`/api/entries/${id}`), queue);
+		const entry = await get<Entry>(`/api/entries/${id}`);
+		if (mine === moves) show(entry, queue);
 	} catch (err) {
 		toast((err as Error).message, "error");
 	}
 }
 
 export function closeEntry() {
+	moves++;
 	if (!entryIdOf(location.hash)) return void (state.openEntry = null);
-	if (history.state?.over) return history.back();
+	if (history.state?.over) {
+		// Back is asynchronous. A second Close before it lands must not go back twice.
+		if (!closing) history.back();
+		closing = true;
+		return;
+	}
 	history.replaceState({ tab: state.tab }, "", `#/${HASH[state.tab]}`);
 	state.openEntry = null;
 	state.entryQueue = [];
@@ -139,6 +153,8 @@ export function nextInQueue(): number | null {
 }
 
 async function followUrl() {
+	closing = false;
+	moves++;
 	const id = entryIdOf(location.hash);
 	if (!id) {
 		state.tab = tabOf(location.hash) ?? "capture";

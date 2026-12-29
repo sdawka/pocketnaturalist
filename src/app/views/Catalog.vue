@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { get, Offline, send } from "../api.ts";
 import { go, openEntry, refresh, state, toast, type Entry } from "../state.ts";
 
@@ -35,6 +35,7 @@ function saved(): Entry[] {
 	try {
 		all = JSON.parse(localStorage.getItem(CACHE) ?? "[]");
 	} catch {}
+	if (!Array.isArray(all)) all = [];
 	return all.filter(
 		(e) =>
 			(!f.zone_id || e.zone_id === f.zone_id) &&
@@ -52,11 +53,13 @@ async function load() {
 	if (f.kingdom) params.set("kingdom", f.kingdom);
 	if (f.review) params.set("review_status", "needs_review");
 	const mine = ++latest;
+	const unfiltered = !params.toString();
+	params.set("limit", "1000");
 	try {
 		const rows = await get<Entry[]>(`/api/entries?${params}`);
 		if (mine !== latest) return;
 		entries.value = rows;
-		if (!params.toString()) {
+		if (unfiltered) {
 			try {
 				localStorage.setItem(CACHE, JSON.stringify(rows));
 			} catch {}
@@ -99,6 +102,16 @@ watch(q, () => {
 });
 watch([() => state.catalogFilter.zone_id, () => state.zones.length], showZone);
 onMounted(showZone);
+onBeforeUnmount(() => clearTimeout(timer));
+// A zone that was removed must not stay as a hidden filter.
+watch(
+	() => state.zones,
+	(zones) => {
+		const id = state.catalogFilter.zone_id;
+		if (id && state.ready && !zones.some((z) => z.id === id)) state.catalogFilter.zone_id = null;
+	},
+	{ immediate: true },
+)
 </script>
 
 <template>

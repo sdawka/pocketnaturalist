@@ -236,7 +236,7 @@ app.delete("/api/zones/:id", (c) => {
 app.post("/api/capture", async (c) => {
 	if (state.photos.length >= 80) state = seed();
 	const small = Number(c.req.header("Content-Length")) < 15_000_000;
-	const zoneId = small ? Number((await c.req.formData().catch(() => null))?.get("zone_id")) || null : null;
+	const zoneId = small ? knownZone(Number((await c.req.formData().catch(() => null))?.get("zone_id"))) : null;
 	const photo = addPhoto(state, zoneId, "queued", new Date().toISOString());
 	photo.ready_at = Date.now() + 2500;
 	return c.json(shapePhoto(photo), 201);
@@ -283,7 +283,7 @@ app.post("/api/photos/:id/entries", async (c) => {
 	if (!scientific && !common) return c.json({ error: "A name is required." }, 400);
 	if (state.entries.filter((e) => e.photo_id === photo.id).length >= 6) return c.json({ error: "A photo holds at most 6 entries in QA." }, 400);
 	const known = TAXA.find((t) => t.scientific_name.toLowerCase() === scientific?.toLowerCase());
-	const taxon = known ?? { scientific_name: scientific, family: null, kingdom: "Plantae", gbif_key: null };
+	const taxon = known ?? { scientific_name: scientific ?? common, family: null, kingdom: "Plantae", gbif_key: null };
 	const entry = addEntry(state, photo, { ...taxon, common_name: common ?? known?.common_name ?? null }, { confidence: "Medium", id_source: "manual", review_status: "confirmed" });
 	if (photo.tag_status !== "tagged") Object.assign(photo, { tag_status: "tagged", tag_error: null });
 	return c.json(shapeEntry(entry), 201);

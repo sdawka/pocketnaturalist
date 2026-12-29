@@ -81,6 +81,7 @@ async function removeZone(id: number) {
 		await refresh();
 	});
 	if (removed) removing.value = null;
+	if (removed && state.catalogFilter.zone_id === id) state.catalogFilter.zone_id = null;
 }
 
 async function uploadSketch(event: Event) {
