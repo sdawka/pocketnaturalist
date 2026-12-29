@@ -236,7 +236,7 @@ app.delete("/api/zones/:id", (c) => {
 app.post("/api/capture", async (c) => {
 	if (state.photos.length >= 80) state = seed();
 	const small = Number(c.req.header("Content-Length")) < 15_000_000;
-	const zoneId = small ? Number((await c.req.formData().catch(() => null))?.get("zone_id")) || null : null;
+	const zoneId = small ? knownZone(Number((await c.req.formData().catch(() => null))?.get("zone_id"))) : null;
 	const photo = addPhoto(state, zoneId, "queued", new Date().toISOString());
 	photo.ready_at = Date.now() + 2500;
 	return c.json(shapePhoto(photo), 201);
@@ -257,7 +257,10 @@ app.patch("/api/photos/:id", async (c) => {
 		const [x, y] = [unit(body.map_x), unit(body.map_y)];
 		[photo.map_x, photo.map_y] = x === null || y === null ? [null, null] : [x, y];
 	}
-	if (body.zone_id !== undefined) photo.zone_id = knownZone(body.zone_id);
+	if (body.zone_id !== undefined) {
+		photo.zone_id = knownZone(body.zone_id);
+		for (const e of state.entries) if (e.photo_id === photo.id) e.zone_id = photo.zone_id;
+	}
 	return c.json(shapePhoto(photo));
 });
 app.delete("/api/photos/:id", (c) => {
@@ -273,6 +276,19 @@ app.post("/api/photos/:id/retag", (c) => {
 	return c.json(shapePhoto(photo));
 });
 
+app.post("/api/photos/:id/entries", async (c) => {
+	const photo = photoById(c.req.param("id"));
+	const body = await c.req.json<Row>();
+	const [scientific, common] = [text(body.scientific_name, 120)?.trim() || null, text(body.common_name, 120)?.trim() || null];
+	if (!scientific && !common) return c.json({ error: "A name is required." }, 400);
+	if (state.entries.filter((e) => e.photo_id === photo.id).length >= 6) return c.json({ error: "A photo holds at most 6 entries in QA." }, 400);
+	const known = TAXA.find((t) => t.scientific_name.toLowerCase() === scientific?.toLowerCase());
+	const taxon = known ?? { scientific_name: scientific ?? common, family: null, kingdom: "Plantae", gbif_key: null };
+	const entry = addEntry(state, photo, { ...taxon, common_name: common ?? known?.common_name ?? null }, { confidence: "Medium", id_source: "manual", review_status: "confirmed" });
+	if (photo.tag_status !== "tagged") Object.assign(photo, { tag_status: "tagged", tag_error: null });
+	return c.json(shapeEntry(entry), 201);
+});
+
 app.get("/api/entries", (c) => {
 	settle();
 	const { q, zone_id, kingdom, review_status } = c.req.query();
@@ -285,6 +301,11 @@ app.get("/api/entries", (c) => {
 			(!review_status || e.review_status === review_status),
 	);
 	return c.json(rows.map(shapeEntry).reverse());
+});
+app.get("/api/entries/:id", (c) => {
+	settle();
+	const entry = state.entries.find((e) => e.id === Number(c.req.param("id")));
+	return entry ? c.json(shapeEntry(entry)) : c.json({ error: `entry ${c.req.param("id")} not found` }, 404);
 });
 app.patch("/api/entries/:id", async (c) => {
 	const entry = entryById(c.req.param("id"));

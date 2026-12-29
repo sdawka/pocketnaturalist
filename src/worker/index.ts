@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { handleMcp, openapi, operations } from "./agent.ts";
 import { verifyAccess, verifyAgentToken, verifyMediaSignature } from "./auth.ts";
 import {
-	addEntries, deleteEntry, deletePhoto, exportCsv, getPhoto, getSetting, listEntries, listPhotos, listZones,
+	addEntries, deleteEntry, deletePhoto, exportCsv, getEntry, getPhoto, getSetting, listEntries, listPhotos, listZones,
 	NotFound, setSetting, summary, updateEntry,
 } from "./catalog.ts";
 import { DEFAULT_MODEL, goDeeper, NoKey, tagPhoto } from "./identify.ts";
@@ -224,6 +224,7 @@ app.post("/api/photos/:id/entries", async (c) => {
 });
 
 app.get("/api/entries", async (c) => c.json(await listEntries(c.env.DB, c.req.query())));
+app.get("/api/entries/:id", async (c) => c.json(await getEntry(c.env.DB, Number(c.req.param("id")))));
 app.patch("/api/entries/:id", async (c) => c.json(await updateEntry(c.env.DB, Number(c.req.param("id")), await c.req.json(), "manual")));
 app.delete("/api/entries/:id", async (c) => {
 	await deleteEntry(c.env.DB, Number(c.req.param("id")));
