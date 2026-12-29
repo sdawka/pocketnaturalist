@@ -170,12 +170,19 @@ const analysisHtml = computed(() =>
 <template>
 	<Sheet :label="`Entry ${entry.code}, ${title}`" :dirty="dirty" @close="discard">
 		<img v-if="entry.photo_id" class="hero" :src="`/media/${entry.photo_id}/preview`" :alt="`Photo of ${title}`" />
-		<h2 class="title">{{ title }}</h2>
-		<p v-if="entry.common_name && entry.scientific_name" class="sci">{{ entry.scientific_name }}</p>
+		<div class="plate">
+			<p class="plate-line">
+				<span>{{ entry.family }}</span>
+				<span class="code">{{ entry.code }}</span>
+			</p>
+			<p v-if="entry.common_name && entry.scientific_name" class="name sci" :class="{ long: entry.scientific_name.length > 22 }">{{ entry.scientific_name }}</p>
+			<h2 class="title" :class="{ name: !entry.common_name || !entry.scientific_name, sci: !entry.common_name && entry.scientific_name, long: title.length > 22 }">{{ title }}</h2>
+			<p class="plate-line">
+				<span>{{ entry.zone ?? "No zone" }}, {{ entry.quantity }}</span>
+				<span class="tag" :class="needsReview ? 'review' : 'ok'">{{ needsReview ? "Needs review" : "Confirmed" }}</span>
+			</p>
+		</div>
 		<p class="meta">
-			<span class="tag" :class="needsReview ? 'review' : 'ok'">{{ needsReview ? "Needs review" : "Confirmed" }}</span>
-			<span>{{ entry.code }}</span>
-			<span>{{ entry.zone ?? "No zone" }}</span>
 			<span v-if="needsReview">{{ entry.confidence }} confidence</span>
 			<span v-if="position">{{ position }} of {{ state.entryQueue.length }}</span>
 			<a v-if="entry.gbif_key" :href="`https://www.gbif.org/species/${entry.gbif_key}`" target="_blank" rel="noopener">View on GBIF</a>
@@ -194,7 +201,7 @@ const analysisHtml = computed(() =>
 			<label>Common name <input v-model="form.common_name" /></label>
 			<label>Scientific name <input v-model="form.scientific_name" class="sci" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
 			<div v-if="entry.candidates.length" class="chips">
-				<button v-for="c in entry.candidates" :key="c.scientific_name" class="chip dashed" @click="useCandidate(c)">Maybe: {{ c.scientific_name }}</button>
+				<button v-for="c in entry.candidates" :key="c.scientific_name" class="chip dashed" @click="useCandidate(c)">Maybe: <em>{{ c.scientific_name }}</em></button>
 			</div>
 			<div class="pair">
 				<label>Zone

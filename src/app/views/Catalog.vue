@@ -170,10 +170,10 @@ watch(
 						<small>{{ place(e) }}</small>
 						<small class="meta">
 							<span class="tag" :class="e.review_status === 'confirmed' ? 'ok' : 'review'">{{ e.review_status === "confirmed" ? "Confirmed" : "Needs review" }}</span>
-							<span>{{ e.code }}</span>
 							<span v-if="e.review_status !== 'confirmed' && e.confidence === 'Low'">Low confidence</span>
 						</small>
 					</span>
+					<span class="code">{{ e.code }}</span>
 				</button>
 				<button v-if="state.catalogFilter.review && e.review_status !== 'confirmed'" class="confirm" :disabled="confirming === e.id" :aria-label="`Confirm ${title(e)}`" @click="confirmRow(e)">Confirm</button>
 			</li>
