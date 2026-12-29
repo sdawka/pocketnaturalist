@@ -29,11 +29,23 @@ export const state = reactive({
 	settings: { has_openrouter_key: false, openrouter_model: "", has_sketch: false },
 	zoneId: Number(localStorage.getItem("zone") ?? 0) || null as number | null,
 	catalogFilter: { zone_id: null as number | null, kingdom: "", review: false },
+	// A search the Entries tab picks up once when it opens.
+	catalogQuery: "",
 	openEntry: null as Entry | null,
 	entryQueue: [] as number[],
 	// Bumped after any catalog change so open lists reload.
 	version: 0,
 });
+
+function savedBoot() {
+	try {
+		return JSON.parse(localStorage.getItem("bootstrap") ?? "null");
+	} catch {
+		return null;
+	}
+}
+// Show the last known data at once. The first request can take seconds.
+Object.assign(state, savedBoot() ?? {});
 
 export async function refresh() {
 	try {
@@ -47,10 +59,7 @@ export async function refresh() {
 		} catch {}
 	} catch (err) {
 		const offline = err instanceof Offline;
-		let saved = null;
-		try {
-			saved = JSON.parse(localStorage.getItem("bootstrap") ?? "null");
-		} catch {}
+		const saved = savedBoot();
 		if (saved) Object.assign(state, saved);
 		state.offline = offline;
 		state.error = saved && offline ? "" : (err as Error).message;
@@ -95,6 +104,8 @@ export function go(tab: Tab) {
 // A second entry opened over the first takes its place in history, so one
 // Back always returns to the tab.
 function show(entry: Entry, queue: number[]) {
+	// History can only store plain data, and the queue may be a reactive array.
+	queue = [...queue];
 	const over = Boolean(history.state?.over);
 	const data = { tab: state.tab, queue, over: over || !entryIdOf(location.hash) };
 	history[entryIdOf(location.hash) ? "replaceState" : "pushState"](data, "", `#/entry/${entry.id}`);

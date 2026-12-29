@@ -250,7 +250,8 @@ export async function listEntries(db: D1Database, f: EntryFilters = {}) {
 		values.push(like, like, like, like, like);
 	}
 	if (f.zone_id) (where.push("o.zone_id = ?"), values.push(f.zone_id));
-	if (f.kingdom) (where.push("t.kingdom = ? COLLATE NOCASE"), values.push(f.kingdom));
+	if (f.kingdom === "Unknown") where.push("t.kingdom IS NULL");
+	else if (f.kingdom) (where.push("t.kingdom = ? COLLATE NOCASE"), values.push(f.kingdom));
 	if (f.review_status) (where.push("o.review_status = ?"), values.push(f.review_status));
 	if (f.photo_id) (where.push("o.photo_id = ?"), values.push(f.photo_id));
 	if (f.photo_ids) (where.push(`o.photo_id IN (${f.photo_ids.map(() => "?").join(",") || "NULL"})`), values.push(...f.photo_ids));

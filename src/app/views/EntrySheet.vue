@@ -1,41 +1,91 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
-import { send } from "../api.ts";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { get, Offline, send } from "../api.ts";
 import Sheet from "../Sheet.vue";
-import { closeEntry, refresh, state, toast, type Entry } from "../state.ts";
+import { closeEntry, nextInQueue, openEntryById, refresh, state, toast, type Entry, type Photo } from "../state.ts";
 import PinPad from "./PinPad.vue";
 
-const entry = computed(() => state.openEntry!);
+// App.vue keys this sheet by entry id, so one instance shows one entry.
+const entry = ref<Entry>(state.openEntry!);
 const form = reactive({ ...pick(entry.value) });
 const busy = ref("");
 const pinning = ref(false);
+const deleting = ref(false);
+const adding = ref(false);
+const added = reactive({ scientific_name: "", common_name: "" });
+const siblings = ref<Entry[]>([]);
+const keep = ref<HTMLElement>();
+const url = `/api/entries/${entry.value.id}`;
+// True when the edits must not be saved on the way out: discarded, or the entry is gone.
+let dropped = false;
+
+const nameOf = (e: Entry) => e.common_name ?? e.scientific_name ?? "Not identified yet";
+const title = computed(() => nameOf(entry.value));
+const needsReview = computed(() => entry.value.review_status !== "confirmed");
+const next = computed(() => nextInQueue());
+const position = computed(() => (state.entryQueue.length > 1 ? state.entryQueue.indexOf(entry.value.id) + 1 : 0));
 
 function pick(e: Entry) {
 	return { common_name: e.common_name ?? "", scientific_name: e.scientific_name ?? "", zone_id: e.zone_id, kind: e.kind, quantity: e.quantity, notes: e.notes ?? "" };
 }
 
-async function run(label: string, work: () => Promise<Entry | void>, close = false) {
+// Only changed fields are sent, so a plain Confirm keeps the proposed name and its source.
+function changes() {
+	const was = pick(entry.value) as Record<string, unknown>;
+	return Object.fromEntries(Object.entries(form).filter(([key, value]) => value !== was[key]));
+}
+const dirty = computed(() => Object.keys(changes()).length > 0);
+
+function show(updated: Entry, reset = true) {
+	entry.value = updated;
+	if (state.openEntry?.id === updated.id) state.openEntry = updated;
+	if (reset) Object.assign(form, pick(updated));
+}
+
+async function run(label: string, work: () => Promise<unknown>): Promise<boolean> {
 	busy.value = label;
 	try {
-		const updated = await work();
-		if (updated) {
-			state.openEntry = updated;
-			Object.assign(form, pick(updated));
-		}
-		await refresh();
-		if (close) closeEntry();
+		await work();
+		return true;
 	} catch (err) {
-		toast((err as Error).message);
+		toast((err as Error).message, "error");
+		return false;
 	} finally {
 		busy.value = "";
 	}
 }
 
-// An unchanged name is not sent, so a plain Confirm keeps the proposed name and its source.
-function save(extra: Record<string, unknown> = {}, close = false) {
-	const { scientific_name, ...rest } = form;
-	const renamed = scientific_name !== (entry.value.scientific_name ?? "") ? { scientific_name } : {};
-	return run("save", () => send<Entry>("PATCH", `/api/entries/${entry.value.id}`, { ...rest, ...renamed, ...extra }), close);
+const patch = (extra: Record<string, unknown> = {}) => run("save", async () => show(await send<Entry>("PATCH", url, { ...changes(), ...extra })));
+
+async function save() {
+	if (!(await patch())) return;
+	toast(`Saved ${title.value}`);
+	refresh();
+}
+
+async function confirmEntry() {
+	if (!(await patch({ review_status: "confirmed" }))) return;
+	if (next.value) {
+		refresh();
+		return step();
+	}
+	const name = title.value;
+	await refresh();
+	closeEntry();
+	toast(state.totals.needs_review ? `Confirmed ${name}` : "All reviewed");
+}
+
+// Unsaved edits ride along: they are saved when this sheet goes away.
+async function step(id = next.value) {
+	if (!id) return;
+	busy.value = "next";
+	await openEntryById(id, state.entryQueue);
+	busy.value = "";
+}
+
+function discard() {
+	dropped = true;
+	closeEntry();
 }
 
 function useCandidate(c: { scientific_name: string; common_name: string }) {
@@ -43,16 +93,67 @@ function useCandidate(c: { scientific_name: string; common_name: string }) {
 	form.common_name = c.common_name;
 }
 
-function remove() {
-	if (confirm(`Delete ${entry.value.code}?`)) run("delete", () => send("DELETE", `/api/entries/${entry.value.id}`), true);
+function askDelete() {
+	deleting.value = true;
+	nextTick(() => keep.value?.focus());
+}
+
+async function remove() {
+	const name = title.value;
+	if (!(await run("delete", () => send("DELETE", url)))) return;
+	dropped = true;
+	closeEntry();
+	toast(`Deleted ${name}`);
+	refresh();
+}
+
+async function addAnother() {
+	const body = { scientific_name: added.scientific_name.trim() || undefined, common_name: added.common_name.trim() || undefined };
+	if (!body.scientific_name && !body.common_name) return toast("Type a name first.", "error");
+	busy.value = "add";
+	try {
+		const created = await send<Entry>("POST", `/api/photos/${entry.value.photo_id}/entries`, body);
+		toast(`Added ${nameOf(created)}`);
+		refresh();
+		await openEntryById(created.id, state.entryQueue);
+	} catch (err) {
+		toast((err as Error).message, "error");
+	} finally {
+		busy.value = "";
+	}
 }
 
 async function pin(point: { x: number; y: number }) {
 	pinning.value = false;
-	await send("PATCH", `/api/photos/${entry.value.photo_id}`, { map_x: point.x, map_y: point.y });
+	if (!(await run("pin", () => send("PATCH", `/api/photos/${entry.value.photo_id}`, { map_x: point.x, map_y: point.y })))) return;
+	show({ ...entry.value, map_x: point.x, map_y: point.y }, false);
 	toast("Pinned on the map");
 	refresh();
 }
+
+const deeper = () => run("deeper", async () => show(await send<Entry>("POST", `${url}/deeper`), false));
+
+onMounted(async () => {
+	if (!entry.value.photo_id) return;
+	try {
+		siblings.value = (await get<Photo>(`/api/photos/${entry.value.photo_id}`)).entries.sort((a, b) => a.id - b.id);
+	} catch (err) {
+		if (!(err instanceof Offline)) toast(`The other entries in this photo did not load. ${(err as Error).message}`, "error");
+	}
+});
+
+// The phone's Back button closes the sheet without a question, so edits are saved, not lost.
+onBeforeUnmount(() => {
+	if (dropped || !dirty.value) return;
+	const name = title.value;
+	send("PATCH", url, changes()).then(
+		() => {
+			toast(`Saved changes to ${name}`);
+			refresh();
+		},
+		(err) => toast(`Changes to ${name} were not saved. ${(err as Error).message}`, "error"),
+	);
+});
 
 // Small, safe Markdown: escape first, then headings, bullets, bold, italic.
 const analysisHtml = computed(() =>
@@ -67,48 +168,91 @@ const analysisHtml = computed(() =>
 </script>
 
 <template>
-	<Sheet :label="`Entry ${entry.code}`" @close="closeEntry()">
-		<img v-if="entry.photo_id" class="hero" :src="`/media/${entry.photo_id}/preview`" alt="" />
-		<p class="eyebrow">
-			{{ entry.code }} · {{ entry.confidence }} confidence
-			<template v-if="entry.gbif_key"> · <a :href="`https://www.gbif.org/species/${entry.gbif_key}`" target="_blank" rel="noopener">GBIF</a></template>
+	<Sheet :label="`Entry ${entry.code}, ${title}`" :dirty="dirty" @close="discard">
+		<img v-if="entry.photo_id" class="hero" :src="`/media/${entry.photo_id}/preview`" :alt="`Photo of ${title}`" />
+		<h2 class="title">{{ title }}</h2>
+		<p v-if="entry.common_name && entry.scientific_name" class="sci">{{ entry.scientific_name }}</p>
+		<p class="meta">
+			<span class="tag" :class="needsReview ? 'review' : 'ok'">{{ needsReview ? "Needs review" : "Confirmed" }}</span>
+			<span>{{ entry.code }}</span>
+			<span>{{ entry.zone ?? "No zone" }}</span>
+			<span v-if="needsReview">{{ entry.confidence }} confidence</span>
+			<span v-if="position">{{ position }} of {{ state.entryQueue.length }}</span>
+			<a v-if="entry.gbif_key" :href="`https://www.gbif.org/species/${entry.gbif_key}`" target="_blank" rel="noopener">View on GBIF</a>
 		</p>
 
-		<label>Common name <input v-model="form.common_name" /></label>
-		<label>Scientific name <input v-model="form.scientific_name" class="sci" autocapitalize="none" /></label>
-		<div v-if="entry.candidates.length" class="chips">
-			<button v-for="c in entry.candidates" :key="c.scientific_name" class="chip dashed" @click="useCandidate(c)">or {{ c.scientific_name }}</button>
+		<div v-if="siblings.length > 1" class="also">
+			<p class="field-label">In this photo</p>
+			<div class="chips">
+				<button v-for="s in siblings" :key="s.id" class="chip" :class="{ on: s.id === entry.id }" :aria-current="s.id === entry.id ? 'true' : undefined" :disabled="!!busy && s.id !== entry.id" @click="s.id !== entry.id && step(s.id)">
+					{{ nameOf(s) }}
+				</button>
+			</div>
 		</div>
-		<div class="pair">
-			<label>Zone
-				<select v-model="form.zone_id">
-					<option :value="null">No zone</option>
-					<option v-for="z in state.zones" :key="z.id" :value="z.id">{{ z.name }}</option>
-				</select>
-			</label>
-			<label>Count <input v-model.number="form.quantity" type="number" min="1" inputmode="numeric" /></label>
-		</div>
-		<div class="seg">
-			<button :class="{ on: form.kind === 'specimen' }" @click="form.kind = 'specimen'">Lives here</button>
-			<button :class="{ on: form.kind === 'sighting' }" @click="form.kind = 'sighting'">Visitor</button>
-		</div>
-		<label>Notes <textarea v-model="form.notes" rows="2" /></label>
 
-		<div class="actions">
-			<button class="primary" :disabled="!!busy" @click="save({ review_status: 'confirmed' }, true)">
-				{{ entry.review_status === "confirmed" ? "Save" : "Confirm" }}
-			</button>
-			<button v-if="state.settings.has_sketch && entry.photo_id" :disabled="!!busy" @click="pinning = true">Pin on map</button>
-			<button class="danger" :disabled="!!busy" @click="remove">Delete</button>
+		<div class="fields">
+			<label>Common name <input v-model="form.common_name" /></label>
+			<label>Scientific name <input v-model="form.scientific_name" class="sci" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+			<div v-if="entry.candidates.length" class="chips">
+				<button v-for="c in entry.candidates" :key="c.scientific_name" class="chip dashed" @click="useCandidate(c)">Maybe: {{ c.scientific_name }}</button>
+			</div>
+			<div class="pair">
+				<label>Zone
+					<select v-model="form.zone_id">
+						<option :value="null">No zone</option>
+						<option v-for="z in state.zones" :key="z.id" :value="z.id">{{ z.name }}</option>
+					</select>
+				</label>
+				<label>Count <input v-model.number="form.quantity" type="number" min="1" inputmode="numeric" /></label>
+			</div>
+			<p id="kind-label" class="field-label">This organism</p>
+			<div class="seg" role="group" aria-labelledby="kind-label">
+				<button :class="{ on: form.kind === 'specimen' }" :aria-pressed="form.kind === 'specimen'" @click="form.kind = 'specimen'">Lives here</button>
+				<button :class="{ on: form.kind === 'sighting' }" :aria-pressed="form.kind === 'sighting'" @click="form.kind = 'sighting'">Visitor</button>
+			</div>
+			<label>Notes <textarea v-model="form.notes" rows="2" /></label>
 		</div>
+
+		<div class="actions stick">
+			<button v-if="next" :disabled="!!busy" @click="step()">{{ needsReview ? "Skip" : "Next" }}</button>
+			<button v-if="needsReview" class="primary" :disabled="!!busy" @click="confirmEntry">{{ next ? "Confirm and next" : "Confirm" }}</button>
+			<button v-else class="primary" :disabled="!!busy || !dirty" @click="save">Save</button>
+		</div>
+
+		<template v-if="entry.photo_id">
+			<form v-if="adding" class="add-form" @submit.prevent="addAnother">
+				<p class="field-label">Add another organism in this photo</p>
+				<label>Scientific name <input v-model="added.scientific_name" class="sci" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+				<label>Or common name <input v-model="added.common_name" /></label>
+				<div class="actions">
+					<button type="button" :disabled="!!busy" @click="adding = false">Cancel</button>
+					<button class="primary" :disabled="!!busy">{{ busy === "add" ? "Adding…" : "Add entry" }}</button>
+				</div>
+			</form>
+			<button v-else class="link" @click="adding = true">Add another organism in this photo</button>
+		</template>
+		<p v-if="state.settings.has_sketch && entry.photo_id" class="line-action">
+			<button :disabled="!!busy" @click="pinning = true">{{ entry.map_x == null ? "Pin on map" : "Move pin on map" }}</button>
+		</p>
 
 		<section class="deeper">
 			<div v-if="entry.analysis" class="analysis" v-html="analysisHtml" />
 			<small v-if="entry.analysis" class="muted">From {{ entry.analysis_source }}</small>
-			<button v-if="state.settings.has_openrouter_key" :disabled="!!busy" @click="run('deeper', () => send<Entry>('POST', `/api/entries/${entry.id}/deeper`))">
+			<button v-if="state.settings.has_openrouter_key" :disabled="!!busy" @click="deeper">
 				{{ busy === "deeper" ? "Thinking…" : entry.analysis ? "Ask again" : "Go deeper" }}
 			</button>
 		</section>
-		<PinPad v-if="pinning" :x="entry.map_x" :y="entry.map_y" @pick="pin" @close="pinning = false" />
+
+		<div class="delete-row">
+			<div v-if="deleting" role="alert">
+				<p>Delete {{ title }} ({{ entry.code }})? This cannot be undone.</p>
+				<div class="actions">
+					<button ref="keep" :disabled="!!busy" @click="deleting = false">Keep</button>
+					<button class="danger" :disabled="!!busy" @click="remove">Delete</button>
+				</div>
+			</div>
+			<button v-else class="link warn" :disabled="!!busy" @click="askDelete">Delete this entry</button>
+		</div>
+		<PinPad v-if="pinning" :x="entry.map_x" :y="entry.map_y" :photo-id="entry.photo_id" @pick="pin" @close="pinning = false" />
 	</Sheet>
 </template>
