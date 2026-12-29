@@ -81,6 +81,26 @@ it("serves photos by signed URL only", async () => {
 	expect((await call(url.pathname + url.search.replace(/sig=../, "sig=00"))).status).toBe(403);
 });
 
+it("refuses cross-site writes, unsafe uploads and CSV formulas", async () => {
+	const cross = await call("/api/zones", { method: "POST", body: JSON.stringify({ name: "X" }), headers: { Origin: "https://evil.example", "Content-Type": "text/plain" } });
+	expect(cross.status).toBe(403);
+	const same = await call("/api/zones", { method: "POST", body: JSON.stringify({ name: "Porch" }), headers: { Origin: "https://app.test" } });
+	expect(same.status).toBe(200);
+
+	const form = new FormData();
+	form.set("photo", new File(["<script>alert(1)</script>"], "a.html", { type: "text/html" }));
+	expect((await call("/api/capture", { method: "POST", body: form })).status).toBe(415);
+	expect((await call("/api/sketch", { method: "PUT", body: "<svg/>", headers: { "Content-Type": "image/svg+xml" } })).status).toBe(415);
+
+	const photo = await capture();
+	const media = await call(`/media/${photo.id}/preview`);
+	expect(media.headers.get("X-Content-Type-Options")).toBe("nosniff");
+	await call(`/api/agent/photos/${photo.id}/entries`, asAgent({ method: "POST", body: JSON.stringify({ entries: [{ scientific_name: "Mysteria obscura", common_name: "=HYPERLINK(\"http://x\")" }] }) }));
+	const csv = await (await call("/api/export.csv")).text();
+	expect(csv).toContain(`"'=HYPERLINK(""http://x"")"`);
+	expect(csv).not.toMatch(/(^|,)=/m);
+});
+
 it("speaks MCP", async () => {
 	const rpc = async (method: string, params?: unknown) =>
 		(await (await call("/mcp", asAgent({ method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }))).json()) as any;
